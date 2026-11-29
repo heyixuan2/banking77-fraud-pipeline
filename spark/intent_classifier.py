@@ -79,6 +79,10 @@ def main():
     ap.add_argument("--csv-train")
     ap.add_argument("--csv-test")
     ap.add_argument("--log", help="Parquet log root (local path or s3a://bucket/raw/)")
+    ap.add_argument("--expanded", help="course file with columns text,label,label_text,source, "
+                    "e.g. s3a://dsan6000-final/banking77/banking77_expanded.csv")
+    ap.add_argument("--test-source", default="orig_test",
+                    help="--expanded rows with this source are held out as the test set")
     ap.add_argument("--intents", required=True, help="intents.csv (label,intent)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--num-features", type=int, default=1 << 18)
@@ -96,7 +100,8 @@ def main():
 
     spark = SparkSession.builder.appName("banking77-intent").getOrCreate()
     sc = spark.sparkContext
-    m = {"mode": "log" if args.log else "csv", "master": sc.master,
+    m = {"mode": "log" if args.log else "expanded" if args.expanded else "csv",
+         "master": sc.master,
          "default_parallelism": sc.defaultParallelism,
          "driver_memory": spark.conf.get("spark.driver.memory", "1g")}
     t0 = time.time()
@@ -121,6 +126,19 @@ def main():
                          F.count("label").alias("labeled")).first()
         m["rows_total"], m["rows_labeled"] = counts.rows, counts.labeled
         m["distinct_labeled_texts"] = dedup.count()
+    elif args.expanded:
+        # Train on everything except Banking77's official test split, which the
+        # file also contains, and test on that split. Exact-text duplicates of
+        # a test sentence are dropped from training too.
+        ex = (spark.read.csv(args.expanded, header=True, multiLine=True, escape='"')
+              .select("text", F.col("label").cast("int").alias("label"), "source")
+              .where(F.col("text").isNotNull() & F.col("label").isNotNull()))
+        test = ex.where(F.col("source") == args.test_source).select("text", "label")
+        train = (ex.where(F.col("source") != args.test_source)
+                 .join(test.select("text"), "text", "left_anti").select("text", "label"))
+        m["rows_total"] = ex.count()
+        m["rows_by_source"] = {r.source: r["count"] for r in ex.groupBy("source").count().collect()}
+        unlabeled = None
     else:
         def load(p):
             df = spark.read.csv(p, header=True, multiLine=True, escape='"')

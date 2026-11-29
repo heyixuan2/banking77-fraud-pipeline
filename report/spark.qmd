@@ -47,10 +47,11 @@ Our Banking77 [@casanueva2020] intent classifier is written end to end in
 PySpark (`spark/intent_classifier.py`). It ran unchanged on the 13,083-message
 original, on a 905,828-row log from our own generator, and on 2M- and 10M-row
 test logs, all under a 2 GB driver heap. New synthetic data is dropped in by
-changing one path. Our full log has 44,464,114 rows but only 492,380 distinct
-texts (EDA report), so it is the small-in-substance case: we wrote Spark now
-so that growth needs no rewrite. Every run here used one 2-core machine
-(Spark 3.5.3, `local[2]`); cluster runs are next (§5).
+changing one path. Our own log has 44,464,114 rows but only 492,380 distinct
+texts (EDA report). We then ran the same script on the course's new
+1,175,670-message file (`s3a://dsan6000-final/banking77/banking77_expanded.csv`,
+released 29 Nov), which needed a 5 GB heap. Every run here used one 2-core machine (Spark 3.5.3,
+`local[2]`); cluster runs are next (§5).
 
 # The Spark job
 
@@ -61,14 +62,17 @@ deduplicate by text and split 80/20 on a hash of the text → `RegexTokenizer`,
 `NGram(2)`, `HashingTF` (2^15 buckets each), `IDF` → multinomial
 `LogisticRegression` (L-BFGS, 100 iterations) → score the unlabeled rows,
 writing `predictions/` (intent, confidence) partitioned by date and branch,
-plus a weekly per-intent confidence table for drift monitoring. Only a 77×77
+plus a weekly per-intent confidence table for drift monitoring. With
+`--expanded`, the course file is read instead: rows with `source = orig_test`
+(Banking77's official test split) are held out for testing. Only a 77×77
 count table and a few aggregates ever reach the driver.
 
 ```bash
 spark-submit --master spark://<master-private-ip>:7077 \
   --packages org.apache.hadoop:hadoop-aws:3.3.4 spark/intent_classifier.py \
-  --log s3a://dsan6000-banking77-team/raw/ --intents scripts/intents.csv \
-  --out s3a://dsan6000-banking77-team/model_v1/ --metrics metrics.json
+  --expanded s3a://dsan6000-final/banking77/banking77_expanded.csv \
+  --intents scripts/intents.csv --out s3a://dsan6000-banking77-team/model_v2/ \
+  --metrics metrics.json          # or --log s3a://dsan6000-banking77-team/raw/
 ```
 
 # Wrestling with Spark
@@ -82,6 +86,7 @@ before we pay for a cluster.
 | Out-of-memory error on the **13k-row** CSV | 2 × 2^18 features × 77 classes ≈ 40M dense coefficients, copied per L-BFGS task | `--num-features 32768`: fits in 2 GB |
 | Out-of-memory error at 2M rows; 36 s per L-BFGS iteration | `groupBy("text")` left training data in 200 partitions, each returning a full 77 × 65,536 gradient | Repartition to 2 per core: 2.0–2.8 s per iteration |
 | Scoring at ~600 msgs/s (≈55 min for 1.9M rows) | Unseen hash buckets have zero weight, so Spark stored the coefficients as a `SparseMatrix`, and every message walked all of it | Rebuild with `coefficientMatrix().toDense()`: 20,000 msgs in 38.9 s → 1.7 s, same predictions |
+| Out-of-memory error training on the **1.17M-message** course file | In local mode one JVM both caches the training vectors and receives every 77 × 65,536 gradient | 5 GB heap: trains in 32 min. On the cluster the data sits in the executors |
 | Accuracy that cannot be trusted | Replayed messages are one sentence plus a prefix or suffix, so near-copies land on both sides of a split; `generate_log.py` also replays the official test split | Test on the official split with a train-only replay (below); fix the generator (§5) |
 
 : Problems found and how we fixed them {#tbl-wrestle}
@@ -94,8 +99,9 @@ before we pay for a cluster.
 | Our generator's log, 90 days | 905,828 | 33,559 | 283 | 44 | 357 | n/a* |
 | Train-only test log | 2,000,000 | 65,110 | 317 | 88 | 440 | 83.0% |
 | Train-only test log | 10,000,000 | 189,739 | 492 | 384 | 935 | 83.3% |
+| Course expanded file† | 1,175,670 | 1,172,594 | 1,943 | – | 1,978 | 70.7% |
 
-: Same script, same 2 GB heap. *That log replays the test split, so official-test accuracy would leak. {#tbl-results}
+: Same script; 2 GB heap except †5 GB. *That log replays the test split, so official-test accuracy would leak. {#tbl-results}
 
 Five times more rows (2M → 10M) took 2.1× as long in total. Scoring grew
 4.4× and ran at 22,000–25,000 messages/s on two cores. Training grew only
@@ -103,6 +109,14 @@ Five times more rows (2M → 10M) took 2.1× as long in total. Scoring grew
 more replayed rows did not help (83.0–83.3% vs 83.8%): the pipeline is not
 the limit, the synthetic text is. Accuracy within each log is 98.8–99.98%,
 which only measures near-duplicates.
+
+The course file is different: all 1,175,670 texts are distinct, so it is the
+first input with genuinely new text. Yet training on it *lowered* accuracy on
+the official test split, to 70.7%. Its synthetic messages are 3–5× longer than
+real ones (median 158–226 characters against 45 for `orig_test`). They also
+share filler across all intents ("Any advice?", "Is this something support
+can help with?"). A bag-of-words model learns that style, which real messages
+do not have.
 
 One early fraud signal from our generator's log: the identity-check attack
 rows got lower intent confidence than ordinary rows (0.77 vs 0.98), but the
@@ -113,7 +127,10 @@ score, but it will not catch flooding on its own.
 
 - Run the job on the 44.5M-row S3 log on the EC2 cluster (1 master + 4
   workers) at 1/10/100% of the data on 1, 2 and 4 workers, and record
-  runtime, shuffle and partitions from the Spark UI. *Lanbin Fan, Ken Qin*
+  runtime, shuffle and partitions from the Spark UI; then the course file. *Lanbin Fan, Ken Qin*
+- Close the gap on the course file: weight or oversample `orig_train`, strip
+  shared filler phrases, and compare against the 83.8% baseline, always on
+  `orig_test`. *Zizheng Wang*
 - Make `generate_log.py` replay only the training split and write a `base_id`
   per row, so the official 3,080-message test set stays unseen. *Ken Qin*
 - Add Spark NLP sentence embeddings as a second model, and a fraud-risk score

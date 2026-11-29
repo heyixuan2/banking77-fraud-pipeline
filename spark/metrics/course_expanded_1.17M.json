@@ -1,0 +1,27 @@
+{
+  "mode": "expanded",
+  "master": "local[2]",
+  "default_parallelism": 2,
+  "driver_memory": "5g",
+  "rows_total": 1175670,
+  "rows_by_source": {
+    "synthetic_v3": 7660,
+    "synthetic_natural_augmented": 384941,
+    "synthetic_natural_expanded": 77000,
+    "synthetic_natural_expanded_5k": 308000,
+    "orig_train": 9993,
+    "synthetic_fresh_2026": 385000,
+    "orig_test": 3076
+  },
+  "train_partitions_before": 2,
+  "train_partitions": 4,
+  "n_train": 1172594,
+  "t_load_s": 24.4,
+  "t_fit_s": 1943.4,
+  "coef_matrix_as_trained": "SparseMatrix",
+  "accuracy": 0.7074122236671001,
+  "macro_f1": 0.7068106366845602,
+  "n_eval": 3076,
+  "t_eval_s": 5.3,
+  "t_total_s": 1978.0
+}

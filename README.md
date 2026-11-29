@@ -101,6 +101,11 @@ dropped in by changing `--log`:
 spark-submit --master 'local[2]' --driver-memory 2g spark/intent_classifier.py \
   --log log/ --intents scripts/intents.csv --out out/ --metrics metrics.json
 
+# the course's 1.17M-message file (orig_test rows held out as the test set)
+spark-submit --master 'local[2]' --driver-memory 5g spark/intent_classifier.py \
+  --expanded s3a://dsan6000-final/banking77/banking77_expanded.csv \
+  --intents scripts/intents.csv --out out/ --metrics metrics.json
+
 # the cluster, against S3
 spark-submit --master spark://<master-private-ip>:7077 \
   --packages org.apache.hadoop:hadoop-aws:3.3.4 spark/intent_classifier.py \
@@ -110,7 +115,7 @@ spark-submit --master spark://<master-private-ip>:7077 \
 
 | Script | What it does |
 |---|---|
-| `spark/intent_classifier.py` | Routes labeled/unlabeled rows, trains TF-IDF + multinomial logistic regression, scores unlabeled rows to `predictions/` (partitioned by date/branch), writes a weekly per-intent confidence table |
+| `spark/intent_classifier.py` | Reads our log (`--log`) or the course file (`--expanded`); routes labeled/unlabeled rows, trains TF-IDF + multinomial logistic regression, scores unlabeled rows to `predictions/` (partitioned by date/branch), writes a weekly per-intent confidence table |
 | `spark/make_test_log.py` | Spark generator for scale tests in the same schema; replays Banking77's **train split only**, so the official test split stays unseen |
 | `spark/eval_official_test.py` | Scores saved models on the official 3,080-message test split |
 | `spark/metrics/` | Metrics JSON from the runs in the report |
