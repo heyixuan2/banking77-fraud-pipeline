@@ -2261,15 +2261,16 @@ vertical-align: -.125em;
 
 <section id="status" class="level1" data-number="1">
 <h1 data-number="1"><span class="header-section-number">1</span> Status</h1>
-<p>Our Banking77 <span class="citation" data-cites="casanueva2020">(<a href="#ref-casanueva2020" role="doc-biblioref">Casanueva et al., 2020</a>)</span> intent classifier is written end to end in PySpark (<code>spark/intent_classifier.py</code>). It ran unchanged on the 13,083-message original, on a 905,828-row log from our own generator, and on 2M- and 10M-row test logs, all under a 2 GB driver heap. New synthetic data is dropped in by changing one path. Our full log has 44,464,114 rows but only 492,380 distinct texts (EDA report), so it is the small-in-substance case: we wrote Spark now so that growth needs no rewrite. Every run here used one 2-core machine (Spark 3.5.3, <code>local[2]</code>); cluster runs are next (§5).</p>
+<p>Our Banking77 <span class="citation" data-cites="casanueva2020">(<a href="#ref-casanueva2020" role="doc-biblioref">Casanueva et al., 2020</a>)</span> intent classifier is written end to end in PySpark (<code>spark/intent_classifier.py</code>). It ran unchanged on the 13,083-message original, on a 905,828-row log from our own generator, and on 2M- and 10M-row test logs, all under a 2 GB driver heap. New synthetic data is dropped in by changing one path. Our own log has 44,464,114 rows but only 492,380 distinct texts (EDA report). We then ran the same script on the course’s new 1,175,670-message file (<code>s3a://dsan6000-final/banking77/banking77_expanded.csv</code>, released 29 Nov), which needed a 5 GB heap. Every run here used one 2-core machine (Spark 3.5.3, <code>local[2]</code>); cluster runs are next (§5).</p>
 </section>
 <section id="the-spark-job" class="level1" data-number="2">
 <h1 data-number="2"><span class="header-section-number">2</span> The Spark job</h1>
-<p>Read the Hive-partitioned log (<code>date=</code>/<code>branch=</code> from the path) → route rows with a label to training and rows without one to scoring, keeping planted attack rows (<code>token_flooding</code>, <code>identity_fail_transfer</code>) out of training → deduplicate by text and split 80/20 on a hash of the text → <code>RegexTokenizer</code>, <code>NGram(2)</code>, <code>HashingTF</code> (2^15 buckets each), <code>IDF</code> → multinomial <code>LogisticRegression</code> (L-BFGS, 100 iterations) → score the unlabeled rows, writing <code>predictions/</code> (intent, confidence) partitioned by date and branch, plus a weekly per-intent confidence table for drift monitoring. Only a 77×77 count table and a few aggregates ever reach the driver.</p>
+<p>Read the Hive-partitioned log (<code>date=</code>/<code>branch=</code> from the path) → route rows with a label to training and rows without one to scoring, keeping planted attack rows (<code>token_flooding</code>, <code>identity_fail_transfer</code>) out of training → deduplicate by text and split 80/20 on a hash of the text → <code>RegexTokenizer</code>, <code>NGram(2)</code>, <code>HashingTF</code> (2^15 buckets each), <code>IDF</code> → multinomial <code>LogisticRegression</code> (L-BFGS, 100 iterations) → score the unlabeled rows, writing <code>predictions/</code> (intent, confidence) partitioned by date and branch, plus a weekly per-intent confidence table for drift monitoring. With <code>--expanded</code>, the course file is read instead: rows with <code>source = orig_test</code> (Banking77’s official test split) are held out for testing. Only a 77×77 count table and a few aggregates ever reach the driver.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">spark-submit</span> <span class="at">--master</span> spark://<span class="op">&lt;</span>master-private-ip<span class="op">&gt;</span>:7077 <span class="dt">\</span></span>
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>  <span class="at">--packages</span> org.apache.hadoop:hadoop-aws:3.3.4 spark/intent_classifier.py <span class="dt">\</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--log</span> s3a://dsan6000-banking77-team/raw/ <span class="at">--intents</span> scripts/intents.csv <span class="dt">\</span></span>
-<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">--out</span> s3a://dsan6000-banking77-team/model_v1/ <span class="at">--metrics</span> metrics.json</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>  <span class="at">--expanded</span> s3a://dsan6000-final/banking77/banking77_expanded.csv <span class="dt">\</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>  <span class="at">--intents</span> scripts/intents.csv <span class="at">--out</span> s3a://dsan6000-banking77-team/model_v2/ <span class="dt">\</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>  <span class="at">--metrics</span> metrics.json          <span class="co"># or --log s3a://dsan6000-banking77-team/raw/</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="wrestling-with-spark" class="level1" data-number="3">
 <h1 data-number="3"><span class="header-section-number">3</span> Wrestling with Spark</h1>
@@ -2310,6 +2311,11 @@ Table 1: Problems found and how we fixed them
 <td>Rebuild with <code>coefficientMatrix().toDense()</code>: 20,000 msgs in 38.9 s → 1.7 s, same predictions</td>
 </tr>
 <tr class="even">
+<td>Out-of-memory error training on the <strong>1.17M-message</strong> course file</td>
+<td>In local mode one JVM both caches the training vectors and receives every 77 × 65,536 gradient</td>
+<td>5 GB heap: trains in 32 min. On the cluster the data sits in the executors</td>
+</tr>
+<tr class="odd">
 <td>Accuracy that cannot be trusted</td>
 <td>Replayed messages are one sentence plus a prefix or suffix, so near-copies land on both sides of a split; <code>generate_log.py</code> also replays the official test split</td>
 <td>Test on the official split with a train-only replay (below); fix the generator (§5)</td>
@@ -2325,7 +2331,7 @@ Table 1: Problems found and how we fixed them
 <div id="tbl-results" class="quarto-float quarto-figure quarto-figure-center anchored">
 <figure class="quarto-float quarto-float-tbl figure">
 <figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-results-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Table 2: Same script, same 2 GB heap. *That log replays the test split, so official-test accuracy would leak.
+Table 2: Same script; 2 GB heap except †5 GB. *That log replays the test split, so official-test accuracy would leak.
 </figcaption>
 <div aria-describedby="tbl-results-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <table class="caption-top table">
@@ -2386,18 +2392,29 @@ Table 2: Same script, same 2 GB heap. *That log replays the test split, so offi
 <td style="text-align: right;">935</td>
 <td style="text-align: right;">83.3%</td>
 </tr>
+<tr class="odd">
+<td>Course expanded file†</td>
+<td style="text-align: right;">1,175,670</td>
+<td style="text-align: right;">1,172,594</td>
+<td style="text-align: right;">1,943</td>
+<td style="text-align: right;">–</td>
+<td style="text-align: right;">1,978</td>
+<td style="text-align: right;">70.7%</td>
+</tr>
 </tbody>
 </table>
 </div>
 </figure>
 </div>
 <p>Five times more rows (2M → 10M) took 2.1× as long in total. Scoring grew 4.4× and ran at 22,000–25,000 messages/s on two cores. Training grew only 1.6×, because it sees distinct reviewed texts, not rows. On held-out text, more replayed rows did not help (83.0–83.3% vs 83.8%): the pipeline is not the limit, the synthetic text is. Accuracy within each log is 98.8–99.98%, which only measures near-duplicates.</p>
+<p>The course file is different: all 1,175,670 texts are distinct, so it is the first input with genuinely new text. Yet training on it <em>lowered</em> accuracy on the official test split, to 70.7%. Its synthetic messages are 3–5× longer than real ones (median 158–226 characters against 45 for <code>orig_test</code>). They also share filler across all intents (“Any advice?”, “Is this something support can help with?”). A bag-of-words model learns that style, which real messages do not have.</p>
 <p>One early fraud signal from our generator’s log: the identity-check attack rows got lower intent confidence than ordinary rows (0.77 vs 0.98), but the token-flooding rows got 1.00. Confidence can be one feature of the risk score, but it will not catch flooding on its own.</p>
 </section>
 <section id="next-steps" class="level1" data-number="5">
 <h1 data-number="5"><span class="header-section-number">5</span> Next steps</h1>
 <ul>
-<li>Run the job on the 44.5M-row S3 log on the EC2 cluster (1 master + 4 workers) at 1/10/100% of the data on 1, 2 and 4 workers, and record runtime, shuffle and partitions from the Spark UI. <em>Lanbin Fan, Ken Qin</em></li>
+<li>Run the job on the 44.5M-row S3 log on the EC2 cluster (1 master + 4 workers) at 1/10/100% of the data on 1, 2 and 4 workers, and record runtime, shuffle and partitions from the Spark UI; then the course file. <em>Lanbin Fan, Ken Qin</em></li>
+<li>Close the gap on the course file: weight or oversample <code>orig_train</code>, strip shared filler phrases, and compare against the 83.8% baseline, always on <code>orig_test</code>. <em>Zizheng Wang</em></li>
 <li>Make <code>generate_log.py</code> replay only the training split and write a <code>base_id</code> per row, so the official 3,080-message test set stays unseen. <em>Ken Qin</em></li>
 <li>Add Spark NLP sentence embeddings as a second model, and a fraud-risk score combining confidence, length and intent sequences. <em>Zizheng Wang</em></li>
 <li>Feed <code>predictions/</code> and the drift table into the dashboard and the Quarto final report. <em>Lanbin Fan, Yixuan He</em></li>
