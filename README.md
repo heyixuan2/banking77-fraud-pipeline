@@ -22,6 +22,7 @@ intent training.
 | `spark/` | PySpark intent classifier, scale-test log generator, run metrics |
 | `notebooks/` | EDA and querying (Polars, DuckDB, Athena) |
 | `report/` | Quarto manuscript for the final report |
+| `progress/` | Progress brief for the 30 Nov check-in with the professor |
 | `figures/` | Figures exported by the notebooks |
 
 ## The simulated log
