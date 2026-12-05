@@ -2,171 +2,89 @@
 
 Catching Fraud in the Chat Box · DSAN 6000 · Yixuan He, Lanbin Fan, Zizheng Wang, Ken Qin
 
-Slides: [`final_presentation_slides.pdf`](final_presentation_slides.pdf). Target length: about 12 minutes. Slide 13 is a backup glossary.
+Slides: [`final_presentation_slides.pdf`](final_presentation_slides.pdf). Target length: about 10 minutes. Slide 12 is a backup glossary.
 
 ## Slide 1: Catching Fraud in the Chat Box
 
-[Speaker: Ken Qin, about 30 seconds]
+[Speaker: Ken Qin, about 20 seconds]
 
-Good afternoon, everyone. We’re Yixuan, Lanbin, Zizheng and I’m Ken. Our project is called “Catching Fraud in the Chat Box.”
-
-We worked with the Banking77 dataset: customer messages to a bank’s chatbot, each tagged with one of 77 intents, such as “card arrival” or “request refund.” We built a Spark pipeline on AWS that keeps an intent model up to date as new messages arrive, and uses it to rank messages for a fraud reviewer.
-
-I’ll start with the problem and the architecture. Yixuan will walk through our data, Zizheng covers the Spark pipeline and the model results, and Lanbin covers what we wrestled with in Spark, how it scaled, and where we go next.
+Hi everyone, we’re Yixuan, Lanbin, Zizheng and I’m Ken. Our project is “Catching Fraud in the Chat Box”: a Spark pipeline that keeps a bank chatbot’s intent model up to date and ranks messages for a fraud reviewer. I’ll cover the problem and architecture, Yixuan the data, Zizheng the model and results, and Lanbin the Spark engineering and next steps.
 
 ## Slide 2: A bank’s chatbot stream is huge, constant and almost entirely unreviewed
 
-[Speaker: Ken Qin, about 1 minute]
+[Speaker: Ken Qin, about 45 seconds]
 
-Here’s the situation from the course vignette. A bank has a chatbot on its website, and it wants to raise its fraud detection rate: how often it catches people using the chatbot to get around checks a human agent would make.
+We used Banking77: 13,083 real customer messages to a bank’s chatbot, each labelled with one of 77 intents, like “card arrival” or “request refund.” It’s clean but tiny, about one megabyte.
 
-Banking77 gives us 13,083 real customer messages, each labelled with one of 77 intents. That’s a clean, fully labelled dataset, and it’s small: about one megabyte.
-
-A real chatbot stream looks nothing like that. It’s huge, it never stops, and almost none of it is labelled. In our simulation only about 5% of messages ever get reviewed by a person; the rest arrive with an empty label.
-
-So the problem has two parts. First, keep an intent model up to date as reviewed messages trickle in. Second, use that model, plus other signals, to rank the 95% of unreviewed messages so a fraud reviewer looks at the riskiest ones first.
+A real chatbot stream is the opposite: huge, constant, and almost entirely unlabelled. Only about 5% of messages ever get reviewed by a person. The bank wants to raise its fraud detection rate, meaning catch people using the chatbot to get around checks a human agent would make. So we need two things: keep an intent model up to date from the few reviewed messages, and rank the other 95% so a reviewer sees the riskiest ones first.
 
 ## Slide 3: From the chatbot’s database to a fraud review queue
 
 [Speaker: Ken Qin, about 1 minute 15 seconds]
 
-This is the whole pipeline, following the course’s OLTP-to-OLAP structure, in five stages.
-
-Stage one is the source: the chatbot’s transactional database. Every message is one row, with a message ID, the intent label, the text and the time it arrived in UTC. The label stays empty until a person reviews the message. For the project we simulate this database with our generator: three branches over 90 days.
-
-Stage two is ingest. We never run analytics on the live database; instead we copy it out in micro-batch snapshots. Our EDA showed the three branches are busiest at 6 p.m., 10 a.m. and 2 a.m. UTC, so there’s no single quiet time. Each branch gets its own snapshot schedule.
-
-Stage three is storage: an S3 data lake in Parquet, partitioned by date and branch, which gives 270 folders and about 2 gigabytes. We chose a lake over a warehouse because the message text is messy and keeps changing. On top of the lake, we use Polars and DuckDB for exploration and Athena with Glue for ad-hoc SQL.
-
-Stage four, in blue, is Spark on EC2. It trains the intent model on reviewed messages, using TF-IDF features and logistic regression, scores every unreviewed message, and keeps the attack patterns we planted out of training.
-
-Stage five serves the results: intent and confidence for every message, a review queue ranked by fraud risk, and weekly drift alerts per intent. And the orange loop closes the circle: when a reviewer labels a message, that label goes into the next training run.
-
-With that, I’ll hand over to Yixuan for the data.
+Here’s the pipeline in five stages. One: the chatbot’s live database, one row per message, with the label empty until someone reviews it. Two: we never run analytics on that database; we copy it out in micro-batch snapshots, scheduled per branch, because our three branches are busiest at 6 p.m., 10 a.m. and 2 a.m. UTC. Three: the snapshots land in an S3 data lake as Parquet, one folder per date and branch. We chose a lake because the text is messy and keeps changing. Four, in blue: Spark trains the intent model on reviewed messages and scores every unreviewed one. Five: the scores feed a review queue ranked by fraud risk, plus weekly drift alerts. And the orange loop: reviewer decisions become labels for the next training run. Yixuan will show the data.
 
 ## Slide 4: We replayed Banking77 into a 44.5-million-row production log
 
-[Speaker: Yixuan He, about 1 minute]
+[Speaker: Yixuan He, about 55 seconds]
 
-Thanks, Ken. Because Banking77 is only about one megabyte, we built a simulated production log from it. Our generator replays the original messages with small changes, spreads them across three bank branches (Washington DC, Addis Ababa and Yuzhno-Sakhalinsk), and gives each message a timestamp that follows that branch’s local business hours.
+Thanks, Ken. Since Banking77 is only a megabyte, we built a simulated production log. Our generator replays the messages with small changes across three branches, Washington DC, Addis Ababa and Yuzhno-Sakhalinsk, with timestamps that follow each branch’s business hours.
 
-The result is 44.5 million messages over 90 days: about two gigabytes of Parquet on S3, in 270 partitions, one per date and branch. Just like a real stream, only 5% of the rows carry a label.
-
-Each row has a message ID, the label, the text, the received time, and one extra column, injected_type, that marks patterns we planted on purpose so we can evaluate against them. There are three: token flooding, where someone pastes an extremely long message to overwhelm the chatbot; identity-check failures followed by a request to move money; and a vocabulary drift on one intent, based on the vignette’s Zimbabwe-gold example.
-
-The generator is deterministic, so any of us can rebuild the exact same log in our own AWS account.
+The result is 44.5 million messages over 90 days: about 2 gigabytes of Parquet on S3 in 270 partitions, one per date and branch. Like a real stream, only 5% carry a label. One extra column, injected_type, marks patterns we planted so we can measure against them: very long “token flooding” messages, identity-check failures followed by transfer requests, and a vocabulary drift on one intent.
 
 ## Slide 5: Two EDA findings that changed our design
 
-[Speaker: Yixuan He, about 1 minute 15 seconds]
-
-Our exploratory analysis changed the design in two places.
-
-On the left is message volume by hour of day, in each branch’s own time zone. All three branches peak around 1 p.m. local time. But the branches are 11 and 16 hours apart, so in UTC those peaks fall at 6 p.m., 10 a.m. and 2 a.m. Our proposal said we would take snapshots at the low point of the combined traffic, and this chart shows there isn’t one: some branch is always busy. So snapshots are scheduled per branch, at each branch’s own quiet hours.
-
-On the right is the drift we planted, based on the vignette’s example of Zimbabwe switching to a new currency, “Zimbabwe gold.” It affects one intent, supported cards and currencies. Until late October none of the reviewed messages on that intent use the new wording; five weeks later 69% do.
-
-The important point is that this is invisible in the overall numbers. One intent out of 77 shifting barely moves total accuracy, so a monitor that only watches a single global metric would miss it. That’s why our pipeline writes a confidence table per intent, per week.
-
-## Slide 6: At 2 GB, local engines beat Athena
-
 [Speaker: Yixuan He, about 1 minute]
 
-Before Spark, we compared three query engines on the same question: how many messages, and how many reviewed messages, per branch. We ran it on the same Parquet files in S3, once over all 90 days and once over a three-week slice.
+Two EDA findings changed our design. On the left, messages by hour in each branch’s local time: all three peak around 1 p.m., but in UTC that’s 6 p.m., 10 a.m. and 2 a.m. There’s no common quiet hour, so snapshots are scheduled per branch.
 
-Polars and DuckDB, running on one machine, both got much faster on the slice: 6.3 times faster in Polars and 3.4 times in DuckDB, because partitioning by date lets them skip whole folders.
+On the right is the drift we planted, based on the vignette’s Zimbabwe-gold example. On one intent, the new wording goes from 0% to 69% of reviewed messages in five weeks. But one intent out of 77 barely moves overall accuracy, so a single global metric would miss it. That’s why our pipeline tracks confidence per intent, per week. Zizheng will take it from here.
 
-Athena didn’t speed up at all, and the reason is interesting. Counting all 44.5 million rows, Athena read only 5.9 megabytes out of almost 2 gigabytes on disk, because Parquet hands it only the two columns the query needs. So Athena isn’t spending its time scanning. It’s spending about 3.9 seconds on fixed serverless start-up, every time.
+## Slide 6: One PySpark script handles every input
 
-At our size, that overhead dominates and the local engines win. At a hundred times this size, Athena’s scan-what-you-need model would win instead. Next, Zizheng will show the Spark pipeline.
+[Speaker: Zizheng Wang, about 55 seconds]
 
-## Slide 7: One PySpark script handles every input
+Thanks, Yixuan. The modelling is one PySpark script. It reads either our log or the course’s 1.17-million-message file; routes reviewed messages to training and the rest to scoring; turns text into TF-IDF features from single words and word pairs, which in plain words means counting words but weighting rare, telling ones more; trains a multinomial logistic regression over the 77 intents with MLlib; and writes every message’s intent and confidence back to Parquet. Switching datasets means changing one path in the command at the bottom. So what did the model learn?
 
-[Speaker: Zizheng Wang, about 1 minute]
-
-Thanks, Yixuan. Our modelling is one PySpark script, and the key design choice is that it doesn’t care how big the input is. Pointing it at new data means changing one path.
-
-Step one reads either our Parquet log or the course’s new 1.17-million-message file. Step two routes the rows: reviewed messages become training data, unreviewed ones get scored, and the attack messages we planted are kept out of training, because their labels don’t describe their text.
-
-Step three turns text into features: single words and pairs of words, weighted by TF-IDF and hashed into 32,768 buckets each. In plain words, TF-IDF counts words but gives rare, telling words like “refund” more weight than common ones like “my”. Step four is a multinomial logistic regression over the 77 intents. Step five writes every message’s predicted intent and confidence to Parquet, partitioned by date and branch, plus the weekly per-intent confidence table for drift.
-
-The command at the bottom is all it takes to run it on a cluster against S3.
-
-One more design point: the only things that ever come back to the driver are a 77-by-77 table of counts and a few totals. Nothing in the code assumes the data fits in memory. Lanbin will now talk about what happened when we actually ran it.
-
-## Slide 8: Memory followed model size, not row count
-
-[Speaker: Lanbin Fan, about 1 minute 15 seconds]
-
-Thanks, Zizheng. We deliberately ran Spark with only 2 gigabytes of memory, so that problems would show up before we pay for a cluster. They did, and the lesson was surprising: memory depended on the size of the model and how the data was split up, not on how many rows we had.
-
-First, the job crashed on the original 13,000 messages. The model had about 40 million weights (half a million features times 77 intents), and Spark keeps several copies while training. Shrinking the feature space to 32,768 buckets per feature type fixed it.
-
-Second, at 2 million rows it crashed again, and each training step took 36 seconds. After a group-by, the data sat in Spark’s default 200 partitions, and every partition sends back a full-size update on every step. Two partitions per core brought each step down to 2 or 3 seconds.
-
-Third, scoring was 23 times slower than it should be. Buckets the model never saw get exactly zero weight, so Spark stored the weights as a sparse matrix, and scoring each message walked the whole thing. Storing them densely took 20,000 messages from 39 seconds to under 2, with identical predictions.
-
-Fourth, the course’s new 1.17-million-message file was the first input that genuinely needed more than 2 gigabytes. That’s exactly where the cluster comes in.
-
-## Slide 9: Five times more rows took about twice as long
-
-[Speaker: Lanbin Fan, about 1 minute]
-
-Here is how the same script scaled, with no code changes between runs. Each bar is total running time, split into training in grey, scoring in blue, and everything else.
-
-On the original 13,000 messages, the whole job took under three minutes. On a 2-million-row log it took about seven minutes, and on a 10-million-row log about 16 minutes. So five times more rows took about twice as long, not five times.
-
-Two things explain that. Scoring, the blue part, does grow with the number of rows, about 4.4 times here, and it ran at 22,000 to 25,000 messages a second on just two cores. Training grows much more slowly, only 1.6 times, because it only sees distinct reviewed messages, not every row.
-
-To be clear about the setup: all of these runs were on a single two-core machine with 2 gigabytes of memory. Running the same script on our EC2 cluster against the full 44.5-million-row log is our next step. Zizheng will now talk about what these models actually learned.
-
-## Slide 10: More synthetic text made the model worse on real messages
-
-[Speaker: Zizheng Wang, about 1 minute 15 seconds]
-
-This is our most interesting result. All three numbers are accuracy on the same thing: Banking77’s official test messages, which were never used for training.
-
-Trained on just the 10,003 original messages, our model gets 83.8%. Trained on our 10-million-row replayed log, it gets 83.3%: the extra rows added no new information, because our replay mostly repeats the same sentences with small changes.
-
-Then the course released a much bigger file: 1.17 million messages, all of them different. We expected that to help. Instead, accuracy on real messages dropped to 70.7%.
-
-When we looked at the data, the reason was clear. The synthetic messages are three to five times longer than real ones: a median of 158 to 226 characters, against 45 for real customer messages. And they’re padded with the same polite filler in every intent, phrases like “Any advice?” or “Is this something support can help with?” A word-count model like ours learns that synthetic writing style, and real customers don’t write that way.
-
-So the bottleneck isn’t Spark or the amount of data; it’s whether synthetic text looks like real text. Fixing that is one of our next steps.
-
-## Slide 11: Low confidence flags some attacks, not all
+## Slide 7: More synthetic text made the model worse on real messages
 
 [Speaker: Zizheng Wang, about 1 minute]
 
-So how does an intent model help with fraud? We scored a 900,000-row log from our generator, which includes the attack patterns we planted, and compared the model’s confidence.
+All three numbers are accuracy on Banking77’s official test messages, which no model trained on. Trained on the 10,003 original messages: 83.8%. Trained on our 10-million-row replayed log: 83.3%, because replaying the same sentences adds rows but no new information.
 
-Ordinary messages get a mean confidence of 0.98: the model is usually sure what the customer wants.
+Then the course released 1.17 million new, all-different messages. We expected a boost. Instead, accuracy on real messages fell to 70.7%. The reason: the synthetic messages are three to five times longer than real ones and share polite filler like “Any advice?” across every intent. A word-based model learns that style, and real customers don’t write that way. The bottleneck isn’t Spark or data volume; it’s whether synthetic text looks real.
 
-Our planted identity attacks, where someone fails an identity check and then asks to move all their money, get noticeably lower confidence, 0.77. Those messages don’t fit cleanly into any normal intent, and low confidence picks that up.
+## Slide 8: The risk score catches flooding, not identity attacks
 
-But the token-flooding attacks, extremely long messages meant to overwhelm the chatbot, get a confidence of 1.00. The model is completely sure, and completely wrong to be. So confidence alone would miss them.
+[Speaker: Zizheng Wang, about 1 minute]
 
-That’s why our fraud-risk score doesn’t rely on any one signal. It combines intent confidence, message length, and risky sequences of intents, like a failed verification followed by a transfer request. Messages with the highest scores go to the top of the reviewer’s queue.
+Then we turned intent into fraud. Our risk score adds three signals: message length, the model’s uncertainty, and whether the predicted intent is about identity checks, security or moving money. We scored 860,000 unreviewed messages, of which 517, about 0.06%, were planted attacks.
 
-One honest caveat: there are no real fraud labels in Banking77, so these are patterns we planted ourselves. Lanbin will close with what we learned and what comes next.
+Combined, the score separates attacks from normal messages well: a ROC AUC of 0.965, above any single signal. In a 1,000-message review queue it catches every one of the 261 flooding attacks. But it catches none of the 256 identity attacks, because “my verification failed” looks exactly like a genuine customer question. To catch those you need each customer’s message history, which our data doesn’t have. Lanbin will cover what it took to run all this in Spark.
 
-## Slide 12: What we learned, and what comes next
+## Slide 9: Memory followed model size, not row count
 
 [Speaker: Lanbin Fan, about 1 minute]
 
-To wrap up, three lessons.
+Thanks, Zizheng. We ran Spark with only 2 gigabytes of memory on purpose, so problems would show up cheaply, and they did. The lesson: memory followed the size of the model and how the data was split, not the number of rows.
 
-First, write Spark even when your data looks small. Our first dataset was one megabyte, but because the code was Spark from the start, every bigger dataset, including the course’s new file, dropped in by changing one path.
+It crashed on just 13,000 messages because the model had 40 million weights; we shrank the feature space. It crashed again at 2 million rows because the data sat in 200 partitions, each sending a full update every training step; two partitions per core fixed it and cut each step from 36 seconds to about 2. Scoring was 23 times too slow until we stored the weights densely. And the course’s 1.17-million-message file was the first input that genuinely needed more memory: it ran with 5 gigabytes in 33 minutes.
 
-Second, in Spark, memory followed the size of the model and how the data was partitioned, not the number of rows. Every crash we hit came from one of those two.
+## Slide 10: Five times more rows took about twice as long
 
-Third, synthetic text has to look like real text. A million extra messages written in the wrong style made our model worse, not better.
+[Speaker: Lanbin Fan, about 45 seconds]
 
-Before the final report, we have three things to do. We’ll run the same job on our EC2 cluster, on the full 44.5-million-row log and on the course file, with one, two and four workers, so we can measure real distributed speed-up. We’ll try to close the synthetic gap by giving the original messages more weight and stripping the shared filler, always testing on real messages. And we’ll add Spark NLP sentence embeddings, which need Spark 4.1.2, together with the combined fraud-risk score.
+Here’s how the same script scaled, with no code changes. The original 13,000 messages took under 3 minutes; 2 million rows took about 7; 10 million rows about 16. So five times more rows took about twice as long. Scoring, in blue, grows with the rows and ran at 22,000 to 25,000 messages a second on two cores. Training grows much more slowly because it only sees distinct reviewed messages. To be clear, all of this ran in Spark’s local mode on one two-core machine, not yet on our EC2 cluster.
 
-All our code and reports are in the GitHub repository on screen. Thank you, and we’re happy to take questions.
+## Slide 11: What we learned, and what comes next
 
-## Slide 13: Glossary: the terms in plain words
+[Speaker: Lanbin Fan, about 45 seconds]
+
+Three lessons. Write Spark even for small data: every bigger dataset dropped in by changing a path. In Spark, memory follows model size and partitions, not row count. And synthetic text has to look like real text, or more of it hurts.
+
+Next, we’ll run the same jobs on our EC2 cluster with one, two and four workers on the full log and the course file; close the synthetic gap by weighting real messages and stripping filler; and add customer-level history and Spark NLP embeddings to catch the identity attacks. The code and reports are in our GitHub repo. Thank you, we’re happy to take questions.
+
+## Slide 12: Glossary: the terms in plain words
 
 [Backup slide: not part of the 12-minute talk]
 
