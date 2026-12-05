@@ -20,11 +20,11 @@ intent training.
 |---|---|
 | `scripts/generate_log.py` | Builds the simulated production log from Banking77 |
 | `spark/` | PySpark intent classifier, scale-test log generator, run metrics |
-| `notebooks/` | EDA and querying (Polars, DuckDB, Athena) |
+| `scripts/` | Log generator, EDA and query benchmarks (Polars, DuckDB, Athena) |
 | `report/` | Quarto manuscript for the final report |
 | `progress/` | Progress report / technical discussion for the in-class check-in |
 | `presentation/` | Final presentation slides (PDF) and speaker script |
-| `figures/` | Figures exported by the notebooks |
+| `figures/` | Benchmark and EDA outputs (JSON) |
 
 ## The simulated log
 
@@ -120,8 +120,37 @@ spark-submit --master spark://<master-private-ip>:7077 \
 | `spark/intent_classifier.py` | Reads our log (`--log`) or the course file (`--expanded`); routes labeled/unlabeled rows, trains TF-IDF + multinomial logistic regression, scores unlabeled rows to `predictions/` (partitioned by date/branch), writes a weekly per-intent confidence table |
 | `spark/make_test_log.py` | Spark generator for scale tests in the same schema; replays Banking77's **train split only**, so the official test split stays unseen |
 | `spark/eval_official_test.py` | Scores saved models on the official 3,080-message test split |
+| `spark/fraud_score.py` | Fraud-risk score (length + model uncertainty + risky intent) on `predictions/`; writes `review_queue/` and measures it against the planted attacks |
 | `spark/metrics/` | Metrics JSON from the runs in the report |
+
+Then rank the scored messages for review:
+
+```bash
+spark-submit --master 'local[2]' spark/fraud_score.py \
+  --predictions out/predictions --out out/ --metrics fraud_metrics.json
+```
+
+On a 905,828-row log from our generator (517 planted attacks, 0.06% of
+unreviewed messages), the combined score reaches ROC AUC 0.965, above each
+signal alone (length 0.75, risky intent 0.84, uncertainty 0.47). Its top
+1,000 messages hold all 261 token-flooding attacks but none of the 256
+identity attacks, whose wording matches genuine verification questions; per
+message, nothing separates them. Catching those needs customer-level history,
+which the log does not have.
 
 Settings that matter (see the report, §3): keep `--num-features` at 32768 or
 below, and keep `--train-partitions` small (default 2 per core); the script
 stores the trained coefficients as a dense matrix before scoring.
+
+## Status (6 Dec)
+
+| Deliverable | Status |
+|---|---|
+| Proposal, EDA report, Spark report, progress report | Done (`report/`, `progress/`) |
+| Spark intent classifier, run on 13k / 906k / 2M / 10M / 1.17M rows | Done (`spark/metrics/`) |
+| Fraud-risk score and review queue | Done (`spark/fraud_score.py`) |
+| Final presentation slides and script | Done (`presentation/`) |
+| Run on the EC2 Spark cluster (1 master + 4 workers) | **Not yet**: every run so far used Spark local mode on one 2-core machine |
+| Dashboard over `review_queue/` and `drift_weekly/` | Not yet |
+| Final report: Quarto manuscript on GitHub Pages (13 Dec) | Not yet; `report/eda.qmd` and `report/spark.qmd` are the starting point |
+

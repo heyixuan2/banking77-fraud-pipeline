@@ -1,0 +1,41 @@
+{
+  "rows_scored": 860374,
+  "queue_size": 1000,
+  "weights": {
+    "length": 0.5,
+    "uncertainty": 0.3,
+    "risky_intent": 0.2
+  },
+  "long_chars": 999,
+  "attacks": 517,
+  "attack_rate": 0.0006009014684311706,
+  "roc_auc": {
+    "combined": 0.9652752603690213,
+    "length_only": 0.7524177949709865,
+    "uncertainty_only": 0.471766267041268,
+    "risky_intent_only": 0.8373287763793048
+  },
+  "pr_auc": {
+    "combined": 0.14692030931769692,
+    "length_only": 0.7525665674815458,
+    "uncertainty_only": 0.002206355520530583,
+    "risky_intent_only": 0.002420931937470088
+  },
+  "top_517": {
+    "precision": 0.504835589941973,
+    "recall": 0.504835589941973,
+    "recall_by_type": {
+      "token_flooding": 1.0,
+      "identity_fail_transfer": 0.0
+    }
+  },
+  "top_1000": {
+    "precision": 0.261,
+    "recall": 0.504835589941973,
+    "recall_by_type": {
+      "token_flooding": 1.0,
+      "identity_fail_transfer": 0.0
+    }
+  },
+  "t_total_s": 28.7
+}
