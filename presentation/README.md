@@ -5,7 +5,7 @@ intent model up to date and ranks messages for fraud review.
 
 | File | Contents |
 |---|---|
-| [`final_presentation_slides.pdf`](final_presentation_slides.pdf) | 12 slides: 11 presented (about 10 minutes) + a backup glossary |
+| [`final_presentation_slides.pdf`](final_presentation_slides.pdf) | 11 slides, about 10 minutes; each slide carries its key points as full sentences |
 | [`speaker_notes.md`](speaker_notes.md) | For every slide: what to **say**, and **why**, with the repo file behind each number |
 
 Each slide's footer names the repo file its numbers come from. Every Spark run

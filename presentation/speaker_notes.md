@@ -2,7 +2,7 @@
 
 Catching Fraud in the Chat Box · DSAN 6000 · Yixuan He, Lanbin Fan, Zizheng Wang, Ken Qin
 
-Slides: [`final_presentation_slides.pdf`](final_presentation_slides.pdf). About 10 minutes; slide 12 is a backup glossary.
+Slides: [`final_presentation_slides.pdf`](final_presentation_slides.pdf). 11 slides, about 10 minutes.
 
 Each slide has two paragraphs. **Say** is what the presenter tells the audience. **Why** explains why it is said that way, tied to the course guidance, and names the repo file behind each number so the presenter can answer questions instead of reading.
 
@@ -16,7 +16,7 @@ The course publishes no grading rubric for presentations; the “Why” notes ci
 
 **Why:** The course frames final presentations like a conference talk with a strict, group-size-based time limit, so we state the route in one sentence and keep to it. Calling it a pipeline that ranks messages for a reviewer places us in the course’s “industry track”: a proof-of-concept is the core of the talk. Everything in this deck is in the repo, starting from README.md.
 
-## Slide 2: A bank’s chatbot stream is huge, constant and almost entirely unreviewed
+## Slide 2: Most chatbot messages are never reviewed
 
 *Presenter · about 45 seconds*
 
@@ -95,11 +95,3 @@ The course publishes no grading rubric for presentations; the “Why” notes ci
 **Say:** Three lessons. Write Spark even for small data: every bigger dataset dropped in by changing a path. In Spark, memory follows model size and partitions, not row count. And synthetic text has to look like real text, or more of it hurts. Next, we’ll run the same jobs on our EC2 cluster with one, two and four workers; close the synthetic gap by weighting real messages and stripping filler; and add customer history and Spark NLP embeddings to catch the identity attacks. Everything is in our GitHub repo. Thank you, we’re happy to take questions.
 
 **Why:** Like a conference talk, we close with takeaways and the project’s open limits, so questions start from what we already know is missing. Each next step matches a “Not yet” row in the README’s status table, and the repo link stays on screen during questions.
-
-## Slide 12: Glossary: the terms in plain words
-
-*Presenter · backup, only if asked*
-
-**Say:** Only if someone asks what a term means: jump to this slide and read the one-line definition, then return to the slide you were on.
-
-**Why:** Under a strict time limit, a backup slide lets us answer term questions in a sentence instead of improvising. The definitions match the term cards on the main slides, so nothing we say here contradicts them.
