@@ -26,7 +26,8 @@ def athena(sql, label):
     el = time.time() - t
     scanned = int(r[1]) / 1e6 if len(r) > 1 and r[1] != "None" else None
     rows.append({"engine": "Athena", "query": label, "seconds": round(el, 2), "scanned_mb": scanned})
-    print(f"  Athena  {label:<14} {el:6.2f}s  scanned {scanned:8.1f} MB")
+    shown = f"{scanned:8.1f} MB" if scanned is not None else "n/a"
+    print(f"  Athena  {label:<14} {el:6.2f}s  scanned {shown}")
 
 
 def polars_q(label, pruned):
