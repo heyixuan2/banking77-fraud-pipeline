@@ -58,10 +58,10 @@ AQ_FULL = "SELECT branch, count(*) n, count(label) reviewed FROM banking77_log G
 AQ_PRUNED = (f"SELECT branch, count(*) n, count(label) reviewed FROM banking77_log "
              f"WHERE date BETWEEN DATE '{LO}' AND DATE '{HI}' GROUP BY branch")
 
-print("全量扫描 (90 天):")
+print("Full scan (90 days):")
 polars_q("full scan", False); duck_q("full scan", False); athena(AQ_FULL, "full scan")
-print("\n分区裁剪 (21 天):")
+print("\nPartition pruning (21 days):")
 polars_q("3-week slice", True); duck_q("3-week slice", True); athena(AQ_PRUNED, "3-week slice")
 
 json.dump(rows, open("bench.json", "w"), indent=1)
-print("\n写入 bench.json")
+print("\nWrote bench.json")

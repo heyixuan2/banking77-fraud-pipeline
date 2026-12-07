@@ -140,9 +140,9 @@ def main():
                              compression="snappy")
             total += n
         if di % 10 == 0 or di == a.days - 1:
-            print(f"  {d}  累计 {total:,} 行", flush=True)
+            print(f" {d} {total:,} rows so far", flush=True)
 
-    print(f"完成: {total:,} 行 -> {a.out}/", flush=True)
+    print(f"Done: {total:,} rows -> {a.out}/", flush=True)
 
 
 if __name__ == "__main__":

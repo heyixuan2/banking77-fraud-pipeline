@@ -1,0 +1,7 @@
+# Python dependencies for scripts/ and spark/.
+# Notice that the Spark also needs Java 8, 11 or 17.
+pyspark==3.5.3
+polars
+duckdb
+numpy
+matplotlib

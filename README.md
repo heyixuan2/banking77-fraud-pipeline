@@ -18,13 +18,25 @@ intent training.
 
 | Path | Contents |
 |---|---|
-| `scripts/generate_log.py` | Builds the simulated production log from Banking77 |
-| `spark/` | PySpark intent classifier, scale-test log generator, run metrics |
 | `scripts/` | Log generator, EDA and query benchmarks (Polars, DuckDB, Athena) |
+| `spark/` | PySpark intent classifier, fraud-risk scorer, scale-test log generator, run metrics |
 | `report/` | Quarto manuscript for the final report |
 | `progress/` | Progress report / technical discussion for the in-class check-in |
-| `presentation/` | Final presentation slides (PDF) and speaker script |
+| `presentation/` | Final presentation slides (PDF and PPTX) and speaker notes |
 | `figures/` | Benchmark and EDA outputs (JSON) |
+| `requirements.txt` | Python dependencies |
+
+## Setup
+
+```bash
+python -m venv .venv
+source .venv/bin/activate      # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+Spark needs Java 8, 11 or 17. The AWS CLI (used by `scripts/athena_setup.sh`
+and `scripts/bench.py`) and Quarto (to render `report/`) are installed
+separately.
 
 ## The simulated log
 
@@ -89,6 +101,8 @@ aws s3 sync log/ s3://<your-bucket>/raw/
 | `scripts/athena_setup.sh` | Creates the Glue/Athena external table over the log |
 | `scripts/bench.py` | Times the same query on Polars, DuckDB and Athena |
 | `scripts/make_figures.py` | Writes one PNG per figure into `report/figs/` |
+| `scripts/probe.py` | Quick look at the log on S3: distinct texts, rows per partition, peak UTC hour per branch |
+| `scripts/intents.csv` | Lookup from label code (0-76) to intent name |
 
 Render the report with `quarto render report/eda.qmd`.
 
