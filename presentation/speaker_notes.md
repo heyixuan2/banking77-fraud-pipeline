@@ -2,7 +2,7 @@
 
 Catching Fraud in the Chat Box · DSAN 6000 · Yixuan He, Lanbin Fan, Zizheng Wang, Ken Qin
 
-Slides: [`final_presentation_slides.pdf`](final_presentation_slides.pdf). 11 slides, about 10 minutes.
+Slides: [`final_presentation_slides.pdf`](final_presentation_slides.pdf). 12 slides, about 10 minutes.
 
 Each slide has two paragraphs. **Say** is what the presenter tells the audience. **Why** explains why it is said that way, tied to the course guidance, and names the repo file behind each number so the presenter can answer questions instead of reading.
 
