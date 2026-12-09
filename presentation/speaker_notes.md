@@ -12,7 +12,7 @@ The course publishes no grading rubric for presentations; the “Why” notes ci
 
 *Presenter · about 20 seconds*
 
-**Say:** We’re Yixuan, Lanbin, Zizheng and Ken, and our project is “Catching Fraud in the Chat Box”: a Spark pipeline that keeps a bank chatbot’s intent model up to date and ranks messages for a fraud reviewer. In the next ten minutes we’ll go from the problem, through our data and Spark pipeline, to what we found and what comes next.
+**Say:** We’re Yixuan, Lanbin, Zizheng and Ken, and our project is “Catching Fraud in the Chat Box”: a Spark pipeline that keeps a bank chatbot’s intent model up to date and ranks messages for a fraud reviewer. In the next ten minutes we’ll go from the problem, through our data and Spark pipeline, to what we found.
 
 **Why:** The course frames final presentations like a conference talk with a strict, group-size-based time limit, so we state the route in one sentence and keep to it. Calling it a pipeline that ranks messages for a reviewer places us in the course’s “industry track”: a proof-of-concept is the core of the talk. Everything in this deck is in the repo, starting from README.md.
 
