@@ -92,6 +92,14 @@ The course publishes no grading rubric for presentations; the “Why” notes ci
 
 *Presenter · about 45 seconds*
 
-**Say:** To sum up. We built one PySpark script that trains and scores every input, from the 13,000 original messages to a 10-million-row log, just by changing a path. It reaches 83.8% intent accuracy on Banking77’s real test messages, but training on the course’s synthetic file dropped that to 70.7%. Our risk score ranks planted attacks well, a ROC AUC of 0.965, and catches every flooding attack, but none of the identity attacks. Three lessons: write Spark even for small data; our memory problems came mostly from model size and partitions, not row count; and synthetic text has to look like real text, or more of it hurts. Everything is in our GitHub repo. Thank you, we’re happy to take questions.
+**Say:** To sum up. We built one PySpark script that trains and scores every input, from the 13,000 original messages to a 10-million-row log, just by changing a path. It reaches 83.8% intent accuracy on Banking77’s real test messages, but training on the course’s synthetic file dropped that to 70.7%. Our risk score ranks planted attacks well, a ROC AUC of 0.965, and catches every flooding attack, but none of the identity attacks. Three lessons: write Spark even for small data; our memory problems came mostly from model size and partitions, not row count; and synthetic text has to look like real text, or more of it hurts.
 
-**Why:** Like a conference talk, we close by restating the main results and takeaways in one place, so the audience leaves with the numbers that matter. Each number repeats one from earlier slides (pipeline, accuracy, fraud), and the repo link stays on screen during questions.
+**Why:** Like a conference talk, we close by restating the main results and takeaways in one place, so the audience leaves with the numbers that matter. Each number repeats one from earlier slides (pipeline, accuracy, fraud), and the closing slide that follows carries the repo link for questions.
+
+## Slide 12: Thank you
+
+*Presenter · leave up during questions*
+
+**Say:** Thank you for listening. We’re happy to take questions, and all the code, data notes and results are in the repo on screen.
+
+**Why:** A clean closing slide keeps the repo link and our names visible for the whole Q&A, so the audience can find the work behind every number.
