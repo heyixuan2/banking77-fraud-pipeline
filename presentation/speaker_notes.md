@@ -88,10 +88,10 @@ The course publishes no grading rubric for presentations; the “Why” notes ci
 
 **Why:** The discussion template asks how long the run took and on how many worker nodes. We give the times and say plainly that there are no workers yet, rather than letting the audience assume a cluster. The times are t_total_s in spark/metrics/banking77_csv.json, test_log_2M.json and test_log_10M.json; the missing cluster run is listed in the README’s status table.
 
-## Slide 11: What we learned, and what comes next
+## Slide 11: What we built, and what we learned
 
 *Presenter · about 45 seconds*
 
-**Say:** Three lessons. Write Spark even for small data: every bigger dataset dropped in by changing a path. In Spark, our memory problems came mostly from model size and partitions, not row count. And synthetic text has to look like real text, or more of it hurts. Next, we’ll run the same jobs on our EC2 cluster with one, two and four workers; close the synthetic gap by weighting real messages and stripping filler; add customer history to catch the identity attacks; and try Spark NLP sentence embeddings so the model generalizes better from synthetic to real text. Everything is in our GitHub repo. Thank you, we’re happy to take questions.
+**Say:** To sum up. We built one PySpark script that trains and scores every input, from the 13,000 original messages to a 10-million-row log, just by changing a path. It reaches 83.8% intent accuracy on Banking77’s real test messages, but training on the course’s synthetic file dropped that to 70.7%. Our risk score ranks planted attacks well, a ROC AUC of 0.965, and catches every flooding attack, but none of the identity attacks. Three lessons: write Spark even for small data; our memory problems came mostly from model size and partitions, not row count; and synthetic text has to look like real text, or more of it hurts. Everything is in our GitHub repo. Thank you, we’re happy to take questions.
 
-**Why:** Like a conference talk, we close with takeaways and the project’s open limits, so questions start from what we already know is missing. Each next step matches a “Not yet” row in the README’s status table, and the repo link stays on screen during questions.
+**Why:** Like a conference talk, we close by restating the main results and takeaways in one place, so the audience leaves with the numbers that matter. Each number repeats one from earlier slides (pipeline, accuracy, fraud), and the repo link stays on screen during questions.
