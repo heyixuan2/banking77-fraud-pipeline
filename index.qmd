@@ -1,0 +1,447 @@
+---
+title: "Catching Fraud in the Chat Box"
+subtitle: "A Spark pipeline that keeps a bank chatbot's intent model up to date and ranks unreviewed messages for fraud review"
+author:
+  - name: Yixuan He
+    affiliations: &gu
+      - name: Georgetown University
+        department: Data Science and Analytics (DSAN)
+  - name: Lanbin Fan
+    affiliations: *gu
+  - name: Zizheng Wang
+    affiliations: *gu
+  - name: Ken Qin
+    affiliations: *gu
+date: 2026-12-13
+date-format: long
+keywords: [Apache Spark, PySpark MLlib, Banking77, intent classification, fraud detection, data lake]
+abstract: |
+  A bank's chatbot receives far more messages than people can review: in our
+  simulated stream only 5% ever get an intent label. We replayed the Banking77
+  dataset into a 44.5-million-row production log, stored it on S3 as
+  partitioned Parquet, and built one PySpark job that trains a 77-intent
+  classifier on the reviewed messages and scores every unreviewed one. A
+  second Spark job combines message length, model uncertainty and the
+  predicted intent into a fraud-risk score and writes a review queue. On
+  Banking77's official test split the classifier reaches 83.8% accuracy, and
+  training on more replayed text does not improve it; training on the course's
+  1.17-million-message synthetic file lowers it to 70.7%, because the
+  synthetic messages are longer and share filler phrases across intents. The
+  risk score ranks 517 planted attacks at ROC AUC 0.965 and puts all 261
+  token-flooding attacks in the top 1,000 messages, but it misses all 256
+  identity-check attacks, which need customer history to detect. Getting the
+  job to run within a deliberately small 2 GB memory budget took four fixes,
+  and every one was about model width and partition layout rather than row
+  count. All runs so far used Spark local mode on one 2-core machine.
+bibliography: references.bib
+csl: apa.csl
+---
+
+```{=typst}
+#set bibliography(title: "References")
+```
+
+# Introduction
+
+Banking77 [@casanueva2020] is a set of 13,083 short customer messages to a
+bank, each labelled with one of 77 intents such as `card_arrival`,
+`lost_or_stolen_card` or `verify_my_identity`. It is clean and small, about
+1 MB. A bank's real chatbot stream looks nothing like it: messages arrive
+continuously from several branches, there are millions of them, and almost
+none are labelled, because an intent is only recorded after a person reviews
+the conversation.
+
+That gap creates two jobs, and this project builds a prototype for both:
+
+1. **Keep the intent model current.** New reviews arrive every day. The model
+   should retrain on them and score everything that has not been reviewed,
+   so that every message carries a predicted intent and a confidence.
+2. **Help a fraud reviewer.** With 95% of messages unreviewed, the useful
+   output is a ranking: which messages should a person look at first? We
+   score each message for fraud risk and write the riskiest ones to a review
+   queue.
+
+Because the data is large and keeps growing, both jobs are written in
+PySpark [@zaharia2016; @meng2016], so that the same code runs on the 13,083
+original messages, on a log of tens of millions of rows, or on a cluster.
+This report describes the data (@sec-data), what the exploratory analysis
+changed in our design (@sec-eda), the Spark pipeline (@sec-methods), its
+results (@sec-results), what it took to make it run (@sec-spark), and what
+the results do and do not show (@sec-discussion).
+
+# Data {#sec-data}
+
+## Banking77
+
+Banking77 has 10,003 training and 3,080 test messages. We use the official
+test split as our only measure of accuracy on real customer text, and we keep
+it out of every training set.
+
+## A simulated production log
+
+To get data that behaves like a live stream, we wrote a deterministic
+generator (`scripts/generate_log.py`) that replays the Banking77 messages
+with small perturbations across three branches (Washington DC, Addis Ababa
+and Yuzhno-Sakhalinsk), each with its own business-hours traffic curve. Each
+row is one message, with the fields a chatbot's database (OLTP) would hold
+(@tbl-schema).
+
+| Column | Type | Meaning |
+|:---|:---|:---|
+| `msg_id` | string | Stable ID, so a later review can be matched back to its message |
+| `label` | int32 | Intent 0–76; **null** until a person reviews the message |
+| `text` | string | Message body |
+| `received` | timestamp | Arrival time (UTC) |
+| `injected_type` | string | Ground truth for evaluation only; null for ordinary rows |
+
+: Schema of the simulated log. `date` and `branch` are partition keys stored in the folder path. {#tbl-schema tbl-colwidths="[22,14,64]"}
+
+The log covers 90 days (24 August to 21 November 2026) and is stored on S3
+as Parquet, partitioned by date and branch (@tbl-scale).
+
+| | |
+|:---|---:|
+| Rows | 44,464,114 |
+| Reviewed (labelled) | 2,221,185 (5.0%) |
+| Partitions | 270 (90 dates × 3 branches) |
+| Size on S3 | 1.99 GB of Parquet |
+| Distinct message texts | 492,380 |
+
+: Scale of the simulated log. {#tbl-scale}
+
+The `injected_type` column marks three patterns we planted so the pipeline
+can be measured against them:
+
+- **Token flooding** (8,748 rows): very long messages stuffed with keywords,
+  a way to push a chatbot off its normal path.
+- **Identity check, then transfer** (8,747 rows): a failed identity
+  verification followed by a request to move money.
+- **Vocabulary drift** (74,710 rows): new wording ("Zimbabwe gold") that
+  ramps up on intent 54, `supported_cards_and_currencies`, over the last
+  third of the window.
+
+## The course's expanded file
+
+On 29 November the course released a synthetic expansion of Banking77,
+`s3a://dsan6000-final/banking77/banking77_expanded.csv`, with 1,175,670
+messages and a `source` column. Its `orig_test` rows are Banking77's test
+messages; we hold them out (3,076 rows) and train on the remaining
+1,172,594.
+
+# Exploratory analysis {#sec-eda}
+
+The full analysis is in the EDA report (`report/eda.pdf`). Four findings
+changed the design.
+
+## There is no common quiet hour
+
+![Messages by hour of day in each branch's local time.](figs/clock.png){#fig-clock width=85%}
+
+All three branches peak around 13:00 local time (@fig-clock), but they are 11
+and 16 hours apart, so in UTC the peaks fall at 18:00, 10:00 and 02:00. We
+had planned to snapshot the database at the combined low point; there is
+none. Snapshots are therefore scheduled per branch, each in its own local
+trough, so that analytics never run against the live database at a busy time.
+
+## Only 5% of messages are reviewed
+
+![Reviewed and unreviewed messages by branch.](figs/coverage.png){#fig-coverage width=85%}
+
+The 5% review rate is the same in every branch (@fig-coverage). For the
+other 95% there is no label to compare a prediction against, which is why
+the fraud task is a ranking problem before it is a classification problem.
+
+## Drift hides in the average
+
+![Share of reviewed intent-54 messages using the new wording, by week.](figs/drift.png){#fig-drift width=85%}
+
+On intent 54 the new wording goes from 0% to 69% of reviewed messages in five
+weeks (@fig-drift). One intent out of 77 shifting barely moves overall
+accuracy, so a monitor that watches one global number would not see it
+[@gama2014]. The Spark job therefore writes the model's mean confidence for
+every intent, every week (`drift_weekly/`).
+
+## The log repeats itself
+
+The 44.5 million rows contain only 492,380 distinct texts: each message
+appears about 90 times with small changes. A random split would put
+near-copies of the same sentence in both training and test, and accuracy
+would look far better than it is. This is why we deduplicate before splitting
+(@sec-classifier) and report accuracy on the official test split.
+
+Two smaller findings shaped the evaluation. Message length has a gap: half of
+messages are under 54 characters and the ordinary tail ends around 450, while
+the 8,758 rows over 999 characters are essentially the planted flooding rows
+(@fig-length). That makes length an unrealistically clean signal, so we do
+not tune against it. And the most common intent has 3.04 times as many
+reviewed messages as the least common, so we report macro F1 (the average F1
+over intents, which weights rare intents equally) alongside accuracy.
+
+![Message length, log scale. The rows past 999 characters are the planted flooding attack.](figs/length.png){#fig-length width=85%}
+
+## Querying the lake
+
+We ran the same query (messages and reviewed messages per branch) with
+Polars, DuckDB and Amazon Athena on the S3 Parquet files (@tbl-engines).
+
+| Engine | All 90 days | Three-week slice | Speed-up |
+|:---|--:|--:|--:|
+| Polars | 7.14 s | 1.13 s | 6.3× |
+| DuckDB | 2.34 s | 0.68 s | 3.4× |
+| Athena | 3.86 s | 3.91 s | – |
+
+: Wall-clock time for the same query on the same data. {#tbl-engines}
+
+Partition pruning helps both local engines. Athena read only 5.9 MB of the
+1,990 MB on disk for all 90 days (1.4 MB for three weeks), because Parquet
+lets it read just the two columns the query names, and the partition keys
+come from the path. Its roughly 3.9 s is fixed start-up time, which
+dominates at this scale.
+
+# Methods {#sec-methods}
+
+## Architecture
+
+| Stage | What it does | Technology |
+|:---|:---|:---|
+| 1. Source | Chatbot database: one row per message; label empty until reviewed | Simulated log (OLTP) |
+| 2. Ingest | Micro-batch snapshots, one schedule per branch at its quiet hours | Scheduled snapshots |
+| 3. Store | Data lake partitioned by date and branch | S3, Parquet |
+| 4. Compute | Train on reviewed rows; score unreviewed rows; fraud-risk score | PySpark, MLlib |
+| 5. Serve | Intent and confidence per message; review queue; weekly drift table | Parquet, DuckDB |
+
+: Pipeline stages. Reviewer decisions become labels for the next training run. {#tbl-arch tbl-colwidths="[14,58,28]"}
+
+The pipeline separates the live database (OLTP) from analysis (@tbl-arch).
+Snapshots land in S3, Spark reads them with `s3a://` paths, and the outputs
+are themselves partitioned Parquet that DuckDB or Athena can query. When a
+reviewer labels a message, that label enters the next snapshot and the next
+training run, which closes the loop.
+
+## Intent classifier {#sec-classifier}
+
+`spark/intent_classifier.py` is one PySpark script with three input modes:
+our Hive-partitioned log (`--log`), the course's file (`--expanded`), or the
+Banking77 CSV. It runs these steps:
+
+1. **Read and route.** Rows with a label go to training; rows without one go
+   to scoring. Planted attack rows (`token_flooding`,
+   `identity_fail_transfer`) are kept out of training, because their label
+   belongs to the replayed message, not to the attack. Drift rows are real
+   intent-54 messages and stay in.
+2. **Deduplicate and split.** Drop duplicate texts, then split 80/20 on a hash
+   of the text, so no sentence appears in both training and test. In the
+   905,828-row team log, 45,454 reviewed rows become 41,972 distinct texts:
+   33,559 for training and 8,413 for testing.
+3. **Features.** Lower-case tokens and word pairs (`RegexTokenizer`,
+   `NGram(2)`), each hashed into 32,768 buckets (`HashingTF`,
+   @weinberger2009), weighted by TF-IDF so that rare, telling words such as
+   "refund" count more than common ones such as "my". That gives 65,536
+   features per message.
+4. **Model.** Multinomial logistic regression over the 77 intents (L-BFGS,
+   100 iterations, L2 penalty 0.001). The highest-probability intent is the
+   prediction, and that probability is the confidence.
+5. **Outputs.** Predicted intent and confidence for every unreviewed message,
+   written to `predictions/` partitioned by date and branch, and a weekly
+   mean-confidence table per intent for drift monitoring.
+
+Only small aggregates (a 77 × 77 confusion table and summary numbers) ever
+return to the driver. Switching datasets means changing one path:
+
+```bash
+spark-submit --master 'local[2]' --driver-memory 5g spark/intent_classifier.py \
+  --expanded s3a://dsan6000-final/banking77/banking77_expanded.csv \
+  --intents scripts/intents.csv --num-features 32768 --out out/ --metrics metrics.json
+# On a cluster, only the master changes: --master spark://<master-ip>:7077
+```
+
+Saved models are scored on Banking77's 3,080 official test messages with
+`spark/eval_official_test.py`. For scale tests, `spark/make_test_log.py`
+generates 2M- and 10M-row logs in the same schema that replay **only the
+training split**, so the official test set stays unseen.
+
+## Fraud-risk score
+
+`spark/fraud_score.py` reads `predictions/` and gives every unreviewed message
+a risk score from three signals:
+
+$$
+\text{risk} = 0.5 \cdot \text{long} + 0.3 \cdot (1 - \text{confidence}) + 0.2 \cdot \text{risky intent}
+$$
+
+where *long* is 1 for messages over 999 characters, and *risky intent* is 1
+when the predicted intent is one of 17 intents about identity checks, account
+security or moving money (for example `verify_my_identity`,
+`compromised_card`, `transfer_into_account`). The weights are set by hand,
+not fitted. The top 1,000 messages are written as `review_queue/`. Against
+the planted attacks we report ROC AUC (how well the score ranks attacks above
+normal messages; 0.5 is random and 1.0 is perfect), PR AUC (precision against
+recall, which is more informative when attacks are rare, @saito2015), and
+recall in the top 1,000.
+
+# Results {#sec-results}
+
+## Intent accuracy
+
+![Accuracy on Banking77's official test split, by training input.](figs/accuracy.png){#fig-accuracy width=90%}
+
+| Training input | Training texts | Accuracy | Macro F1 |
+|:---|--:|--:|--:|
+| Banking77 train split | 10,003 | 83.8% | 0.838 |
+| Train-only replay log, 2M rows | 65,110 | 83.0% | 0.830 |
+| Train-only replay log, 10M rows | 189,739 | 83.3% | 0.833 |
+| Course expanded file | 1,172,594 | 70.7% | 0.707 |
+
+: Accuracy on real test messages (3,080; 3,076 for the course file). {#tbl-accuracy tbl-colwidths="[46,20,17,17]"}
+
+Two results stand out (@fig-accuracy, @tbl-accuracy). First, more replayed
+text does not help: 19 times more distinct training texts leave accuracy at
+83.0–83.3%, against 83.8% for the original 10,003 messages. The replayed log
+adds rows but no new language, so the pipeline is not the limit; the text is.
+Within each replayed log, held-out accuracy is 98.8–99.98%, which only
+measures near-duplicates and is why we do not report it as performance.
+
+Second, the course's file makes the model worse on real messages, a
+13-point drop to 70.7%. It is the first input with genuinely new text (all of
+its texts are distinct), but its messages are 3–5 times longer than real
+ones (median 158–226 characters against 45 for `orig_test`), and they share
+filler such as "Any advice?" and "Is this something support can help with?"
+across every intent. A bag-of-words model learns that style, which real
+customers do not write in.
+
+## Fraud-risk score
+
+We scored the 860,374 unreviewed messages of the 905,828-row team log, which
+contain 517 planted attacks (0.06%). The job took 28.7 seconds.
+
+| | Value |
+|:---|--:|
+| ROC AUC, combined score | 0.965 |
+| Token-flooding attacks in the top 1,000 | 261 of 261 |
+| Identity-then-transfer attacks in the top 1,000 | 0 of 256 |
+| Precision of the top 1,000 | 26.1% |
+| Recall of all attacks in the top 1,000 | 50.5% |
+
+: Fraud-risk score on the team log. {#tbl-fraud}
+
+![ROC AUC and PR AUC of each signal alone and of the combined score.](figs/fraud_signals.png){#fig-fraud width=90%}
+
+The combined score ranks attacks well overall (ROC AUC 0.965, above any
+single signal: length 0.75, risky intent 0.84, uncertainty 0.47), and it
+catches every token-flooding attack (@tbl-fraud). It catches none of the
+identity attacks. Their wording matches genuine verification questions, so
+nothing in a single message separates them; what gives them away is a
+sequence (a failed check, then a transfer) from the same customer, and the
+log has no customer ID.
+
+PR AUC tells a less flattering story (@fig-fraud). Length alone has a PR AUC
+of 0.75, but the combined score only 0.15. Mixing in uncertainty and risky
+intent lifts many ordinary messages (every genuine identity or transfer
+question, for instance) above some attacks, which costs precision at the top
+of the queue. With attacks this rare, PR AUC is the more honest measure
+[@saito2015], and it says the hand-set weights need fitting.
+
+# Engineering with Spark {#sec-spark}
+
+## Problems we hit and how we fixed them
+
+We capped Spark's memory (the driver's JVM heap) at 2 GB on purpose, so that
+problems would show up cheaply before paying for a cluster. Spark's engine
+runs in a JVM, with Python sending it instructions, so the model's weights
+and cached data live in that heap. We hit four problems (@tbl-wrestle).
+
+| Problem | Cause | Fix | Type of fix |
+|:---|:---|:---|:---|
+| Out of memory on the 13k-message original | 2 × 2^18 features × 77 intents ≈ 40M weights, several copies held during L-BFGS | 32,768 buckets per feature type | Model design |
+| Out of memory at 2M rows; 36 s per training step | Training data left in 200 partitions, each returning a full 77 × 65,536 gradient | Repartition to 2 per core: 2.0–2.8 s per step | Spark setting |
+| Scoring at ≈600 messages/s (≈55 min for 1.9M) | Unused buckets have zero weight, so Spark stored the weights as a sparse matrix that every message walked | Rebuild the weights as a dense matrix: 38.9 s → 1.7 s per 20,000 messages, same predictions | Code change |
+| Out of memory on the 1.17M-message course file | In local mode one JVM caches all training vectors and receives every gradient | 5 GB heap; on a cluster, executors would hold the data | Spark setting |
+
+: Problems found and how we fixed them. {#tbl-wrestle tbl-colwidths="[22,34,30,14]"}
+
+The common thread is that memory and time followed the **model's width and
+the partition layout, not the number of rows**. We cannot say how much
+accuracy the smaller feature space cost, because the wider model never
+finished training; the 32,768-bucket model reached 83.8% on the official
+test split.
+
+## Scaling
+
+![Runtime of the same script on three inputs, split by stage.](figs/scaling.png){#fig-scaling width=90%}
+
+| Input | Rows | Training texts | Train (s) | Score + write (s) | Total (s) |
+|:---|--:|--:|--:|--:|--:|
+| Banking77 train split | 10,003 | 10,003 | 149 | – | 163 |
+| Team log, 90 days | 905,828 | 33,559 | 283 | 44 | 357 |
+| Train-only replay log | 2,000,000 | 65,110 | 317 | 88 | 440 |
+| Train-only replay log | 10,000,000 | 189,739 | 492 | 384 | 935 |
+| Course expanded file (5 GB) | 1,175,670 | 1,172,594 | 1,943 | – | 1,978 |
+
+: Runtimes, Spark 3.5.3 in local mode (`local[2]`, one machine, 2 cores), 2 GB driver unless noted. {#tbl-runtime tbl-colwidths="[30,14,15,12,16,13]"}
+
+Five times more rows (2M → 10M) took 2.1 times as long in total
+(@fig-scaling, @tbl-runtime). Training grew only 1.6 times, because it sees
+distinct reviewed texts rather than rows. Scoring grew 4.4 times, in line
+with the data, and ran at 22,000–25,000 messages per second on two cores.
+
+All of these runs used Spark local mode: the driver and executors share one
+JVM on one machine. The same script runs on a cluster by changing only the
+`--master` address; we have not yet run it there.
+
+# Discussion and limitations {#sec-discussion}
+
+**Synthetic text is the bottleneck, not compute.** The pipeline handled every
+input we gave it, but neither our replayed log nor the course's file improved
+accuracy on real messages, and the course's file made it worse. Synthetic
+data has to look like real customer text, in length and in wording, or more
+of it hurts.
+
+**The fraud labels are ours, not a bank's.** Recall on planted attacks shows
+the pipeline finds the patterns we planted; it is not evidence about real
+fraud. In particular, the length gap in our generator makes token flooding
+unrealistically easy to catch.
+
+**Single messages cannot catch identity attacks.** These need each customer's
+message history, which the log does not carry.
+
+**Hand-set weights.** The risk weights were chosen, not learned, and PR AUC
+shows they trade away precision at the top of the queue.
+
+**Local mode only.** Every run used one 2-core machine. The memory fixes
+should carry over, but runtimes on a cluster, and how they change with the
+number of workers, are not measured yet.
+
+**Future work.** Run the 44.5M-row log and the course file on the EC2 cluster
+with 1, 2 and 4 workers to measure speed-up; add a customer ID to the
+generator and score sequences of messages to catch identity attacks; fit the
+risk weights on a labelled sample; and try sentence embeddings (for example
+from Spark NLP) and down-weighting the course's filler phrases to close the
+gap between synthetic and real text.
+
+# Conclusion
+
+We built an end-to-end prototype that turns a large, mostly unlabelled
+chatbot stream into predicted intents, a weekly drift table and a ranked
+fraud review queue, all in PySpark over a partitioned S3 data lake. The same
+script ran on 13 thousand to 10 million rows by changing one path. Three
+lessons stand out: write in Spark from the start, so new data drops in;
+Spark's memory problems came from model size and partitions, not row count;
+and synthetic text must resemble real text, or adding more of it makes the
+model worse.
+
+# Reproducibility {.unnumbered}
+
+All code, metrics and earlier reports are in the
+[GitHub repository](https://github.com/heyixuan2/banking77-fraud-pipeline).
+The log is regenerated with `scripts/generate_log.py`; the Spark jobs are in
+`spark/`, and the numbers in this report come from `spark/metrics/*.json`.
+The figures in @sec-results and @sec-spark are drawn from those files by
+`final_report/make_figures.py`; the EDA figures come from
+`scripts/make_figures.py`.
+
+::: {.content-visible unless-format="typst"}
+# References {.unnumbered}
+
+::: {#refs}
+:::
+:::
