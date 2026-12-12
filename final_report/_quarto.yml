@@ -1,0 +1,43 @@
+project:
+  type: manuscript
+  output-dir: _manuscript
+  post-render: python3 post_render.py
+
+manuscript:
+  article: index.qmd
+  code-links:
+    - text: GitHub repository
+      icon: github
+      href: https://github.com/heyixuan2/banking77-fraud-pipeline
+
+execute:
+  enabled: false
+
+format:
+  html:
+    theme: [cosmo, georgetown.scss]
+    toc: true
+    toc-depth: 2
+    number-sections: true
+    fig-cap-location: bottom
+    tbl-cap-location: top
+    lightbox: true
+    other-links:
+      - text: Final presentation slides (PDF)
+        icon: easel
+        href: https://github.com/heyixuan2/banking77-fraud-pipeline/blob/main/presentation/final_presentation_slides.pdf
+      - text: EDA progress report (PDF)
+        icon: file-earmark-pdf
+        href: https://github.com/heyixuan2/banking77-fraud-pipeline/blob/main/report/eda.pdf
+      - text: Spark progress report (PDF)
+        icon: file-earmark-pdf
+        href: https://github.com/heyixuan2/banking77-fraud-pipeline/blob/main/report/spark.pdf
+  typst:
+    papersize: us-letter
+    margin: { x: 1in, y: 1in }
+    mainfont: "Liberation Serif"
+    fontsize: 11pt
+    number-sections: true
+    fig-cap-location: bottom
+    tbl-cap-location: top
+    section-numbering: "1.1"

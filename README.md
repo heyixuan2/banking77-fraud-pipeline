@@ -20,7 +20,8 @@ intent training.
 |---|---|
 | `scripts/` | Log generator, EDA and query benchmarks (Polars, DuckDB, Athena) |
 | `spark/` | PySpark intent classifier, fraud-risk scorer, scale-test log generator, run metrics |
-| `report/` | Quarto manuscript for the final report |
+| `final_report/` | Final report: Quarto Manuscript (HTML + PDF), published to GitHub Pages |
+| `report/` | EDA and Spark progress reports (Quarto) |
 | `progress/` | Progress report / technical discussion for the in-class check-in |
 | `presentation/` | Final presentation slides (PDF and PPTX) and speaker notes |
 | `figures/` | Benchmark and EDA outputs (JSON) |
@@ -166,5 +167,5 @@ stores the trained coefficients as a dense matrix before scoring.
 | Final presentation slides and script | Done (`presentation/`) |
 | Run on the EC2 Spark cluster (1 master + 4 workers) | **Not yet**: every run so far used Spark local mode on one 2-core machine |
 | Dashboard over `review_queue/` and `drift_weekly/` | Not yet |
-| Final report: Quarto manuscript on GitHub Pages (13 Dec) | Not yet; `report/eda.qmd` and `report/spark.qmd` are the starting point |
+| Final report: Quarto manuscript on GitHub Pages (13 Dec) | Done: <https://heyixuan2.github.io/banking77-fraud-pipeline/> (source in `final_report/`; render with `cd final_report && quarto render`) |
 

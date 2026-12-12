@@ -1,0 +1,20 @@
+/*-- scss:defaults --*/
+// Georgetown University colors: Blue (Pantone 282) and Gray (Cool Gray 10)
+$primary: #041E42;
+$secondary: #63666A;
+$link-color: #003DA5;
+$body-color: #262B33;
+$headings-color: #041E42;
+$font-family-serif: "Libre Caslon Text", Georgia, "Times New Roman", serif;
+$headings-font-family: $font-family-serif;
+$navbar-bg: #041E42;
+
+/*-- scss:rules --*/
+@import url("https://fonts.googleapis.com/css2?family=Libre+Caslon+Text:ital,wght@0,400;0,700;1,400&display=swap");
+
+h1, h2, h3, .title { font-weight: 400; }
+#title-block-header { border-top: 10px solid #63666A; }
+.quarto-title-banner .title { color: #FFFFFF; }
+.quarto-title-banner .subtitle { color: #D5DBE6; }
+table thead th { background: #041E42; color: #FFFFFF; }
+.callout { border-left-color: #003DA5 !important; }
