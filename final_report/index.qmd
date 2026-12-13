@@ -64,10 +64,24 @@ That gap creates two jobs, and this project builds a prototype for both:
 Because the data is large and keeps growing, both jobs are written in
 PySpark [@zaharia2016; @meng2016], so that the same code runs on the 13,083
 original messages, on a log of tens of millions of rows, or on a cluster.
-This report describes the data (@sec-data), what the exploratory analysis
+@sec-questions lists the questions we set out to answer. The rest of the report describes the data (@sec-data), what the exploratory analysis
 changed in our design (@sec-eda), the Spark pipeline (@sec-methods), its
 results (@sec-results), what it took to make it run (@sec-spark), and what
-the results do and do not show (@sec-discussion).
+the results do and do not show (@sec-discussion), and what a bank could take from them (@sec-recs).
+
+# Research questions {#sec-questions}
+
+| # | Question | Answer in |
+|:--|:---|:---|
+| Q1 | Can one Spark job train on reviewed messages and score every unreviewed one, from 13 thousand to tens of millions of rows, without code changes? | @sec-classifier, @sec-spark |
+| Q2 | When and where is traffic heaviest, and when can the database be snapshotted without slowing the live chatbot? | @sec-eda |
+| Q3 | How can intent drift be detected when only 5% of messages are reviewed? | @sec-eda |
+| Q4 | Does training on more text, replayed or synthetic, improve accuracy on real customer messages? | @sec-results |
+| Q5 | Which signals in a single message rank planted fraud attacks highest, and which attacks do they miss? | @sec-results |
+| Q6 | What limits Spark on a small memory budget: the number of rows, or the model and partition layout? | @sec-spark |
+
+: Questions this project answers. {#tbl-questions tbl-colwidths="[6,74,20]"}
+
 
 # Data {#sec-data}
 
@@ -417,6 +431,27 @@ generator and score sequences of messages to catch identity attacks; fit the
 risk weights on a labelled sample; and try sentence embeddings (for example
 from Spark NLP) and down-weighting the course's filler phrases to close the
 gap between synthetic and real text.
+
+# Recommendations for a bank {#sec-recs}
+
+1. **Monitor confidence per intent, every week.** One overall accuracy number
+   hid a shift that reached 69% of one intent's messages (@sec-eda). A
+   per-intent confidence table is cheap to produce in the same Spark job and
+   shows where to send reviewers.
+2. **Use the risk score to order reviews, not to decide.** It moves every
+   token-flooding attack to the top of the queue, but at ROC AUC 0.965 and
+   PR AUC 0.15 it still ranks many genuine messages above attacks. Fit the
+   weights on reviewed cases before relying on them.
+3. **Add customer history before tackling identity fraud.** No signal in a
+   single message caught the identity-then-transfer attacks. A customer ID and
+   the order of each customer's messages are the missing input.
+4. **Test synthetic data on real messages before training on it.** The
+   course's 1.17 million synthetic messages lowered accuracy on real ones by
+   13 points. Any generated text should be checked against a held-out set of
+   real customer messages first.
+5. **Size Spark by model width and partitions, then by rows.** Our memory
+   failures came from the number of features and partitions. Checking those
+   first avoids paying for a cluster that fails for the same reason.
 
 # Conclusion
 
